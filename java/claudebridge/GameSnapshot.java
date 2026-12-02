@@ -78,7 +78,7 @@ final class GameSnapshot {
         if (p == null) return null;
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("tile", tile(real(p.getLocalLocation(), p.getWorldLocation())));
-        m.put("instance", client.isInInstancedRegion());
+        m.put("instance", client.getTopLevelWorldView().isInstance());
         m.put("runEnergy", client.getEnergy() / 100);
         m.put("hitpoints", client.getBoostedSkillLevel(Skill.HITPOINTS));
         m.put("animating", p.getAnimation() != -1);
@@ -254,7 +254,7 @@ final class GameSnapshot {
     // ------------------------------------------------------------------ helpers
 
     private WorldPoint real(LocalPoint lp, WorldPoint wp) {
-        if (lp != null && client.isInInstancedRegion()) {
+        if (lp != null && client.getTopLevelWorldView().isInstance()) {
             WorldPoint r = WorldPoint.fromLocalInstance(client, lp);
             if (r != null) return r;
         }

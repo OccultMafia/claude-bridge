@@ -80,7 +80,7 @@ public final class Json {
     /** Parses JSON text: objects become LinkedHashMap, arrays ArrayList, integers Long, other numbers Double. */
     public static Object parse(String s) {
         try {
-            int[] p = {0};
+            int[] p = {s.startsWith("﻿") ? 1 : 0}; // skip a UTF-8 BOM
             Object v = value(s, p);
             skip(s, p);
             if (p[0] != s.length()) throw new IllegalArgumentException("trailing data at " + p[0]);
@@ -156,7 +156,7 @@ public final class Json {
         String n = s.substring(start, p[0]);
         if (n.isEmpty()) throw new IllegalArgumentException("unexpected '" + c + "' at " + start);
         try {
-            if (n.matches("-?\\d+")) return Long.parseLong(n);
+            if (n.matches("-?\\d{1,18}")) return Long.parseLong(n); // longer integers parse as Double
             return Double.parseDouble(n);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("bad number " + n);

@@ -69,6 +69,7 @@ public final class ClaudeBridge {
     private static final class Request {
         final String id;
         final Map<String, Object> body;
+        final long received = System.currentTimeMillis();
 
         Request(String id, Map<String, Object> body) {
             this.id = id;
@@ -173,8 +174,8 @@ public final class ClaudeBridge {
                 dumper.startIfStale();
             }
             if (noProgressTicks > 0 && !watchdogFired && ticks - lastProgress >= noProgressTicks) {
-                watchdogFired = true;
-                incident("no_progress", "no progress for " + (ticks - lastProgress) + " ticks", null);
+                // A throttled incident is retried on later ticks.
+                watchdogFired = incident("no_progress", "no progress for " + (ticks - lastProgress) + " ticks", null);
             }
             Request r = pending.poll();
             if (r != null) answer(r);
@@ -208,7 +209,7 @@ public final class ClaudeBridge {
             m.put("snapshotError", e.toString());
         }
         m.put("resolved", false);
-        String name = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + trigger + ".json";
+        String name = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + "-" + trigger + ".json";
         String json = Json.write(m);
         io.execute(() -> write(incidents.resolve(name), json));
         say("incident " + trigger + ": " + summary + " -> " + name);
@@ -269,7 +270,8 @@ public final class ClaudeBridge {
             }
         } catch (NoSuchFileException e) {
             // folders not created yet
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
+            // Never let an exception cancel the periodic poll.
             say("request poll failed: " + e);
         }
     }
@@ -277,6 +279,7 @@ public final class ClaudeBridge {
     /** Client thread. */
     private void answer(Request r) {
         queued.remove(r.id);
+        if (System.currentTimeMillis() - r.received > REQUEST_MAX_AGE_MS) return; // nobody waits for it any more
         Map<String, Object> res;
         try {
             Object data = handle(r.body);
@@ -386,6 +389,20 @@ public final class ClaudeBridge {
         Files.createDirectories(f.getParent());
         Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
         Files.write(tmp, text.getBytes(StandardCharsets.UTF_8));
+        try {
+            move(tmp, f);
+        } catch (java.nio.file.AccessDeniedException e) {
+            // Windows refuses to replace a file another process has open (e.g. a reader); retry once.
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+            move(tmp, f);
+        }
+    }
+
+    private static void move(Path tmp, Path f) throws IOException {
         try {
             Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
