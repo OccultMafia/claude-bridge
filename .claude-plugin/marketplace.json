@@ -1,0 +1,11 @@
+{
+  "name": "claude-bridge",
+  "owner": { "name": "OccultMafia" },
+  "plugins": [
+    {
+      "name": "claude-bridge",
+      "source": "./plugin",
+      "description": "Watch PureApi scripts and step in when something goes wrong."
+    }
+  ]
+}

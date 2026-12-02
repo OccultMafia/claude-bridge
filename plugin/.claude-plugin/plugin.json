@@ -1,0 +1,6 @@
+{
+  "name": "claude-bridge",
+  "version": "0.1.0",
+  "description": "Watch PureApi scripts: incidents, live game queries and a game cache index for Claude.",
+  "author": { "name": "OccultMafia" }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "claude-bridge": {
+      "command": "python",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server.py"]
+    }
+  }
+}
