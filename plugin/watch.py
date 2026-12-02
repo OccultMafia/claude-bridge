@@ -25,7 +25,7 @@ def scan(seen, out):
         out.flush()
 
 
-def main(interval=2.0):
+def main(interval=0.25):
     sys.stdout.reconfigure(encoding="utf-8")
     print("watching " + str(server.root()), flush=True)
     seen = set()
