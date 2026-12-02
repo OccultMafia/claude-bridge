@@ -152,7 +152,7 @@ def prune_responses(d):
 def query(script, body, timeout=None):
     s = default_script(script)
     base = root() / s
-    if not base.is_dir():
+    if s not in scripts():
         raise ToolError("unknown script %s: one of %s" % (s, ", ".join(scripts()) or "none yet"))
     rid = uuid.uuid4().hex[:12]
     req = base / "requests" / (rid + ".json")
