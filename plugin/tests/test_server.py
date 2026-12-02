@@ -243,10 +243,23 @@ class BridgeTest(unittest.TestCase):
         finally:
             server.handle = original
         self.assertEqual(-32600, replies[0]["error"]["code"])
-        self.assertEqual(-32603, replies[1]["error"]["code"])
-        self.assertEqual(7, replies[1]["id"])
-        self.assertEqual(8, replies[2]["id"])
-        self.assertEqual(3, len(replies))
+        self.assertEqual(-32700, replies[1]["error"]["code"])
+        self.assertIsNone(replies[1]["id"])
+        self.assertEqual(-32603, replies[2]["error"]["code"])
+        self.assertEqual(7, replies[2]["id"])
+        self.assertEqual(8, replies[3]["id"])
+        self.assertEqual(4, len(replies))
+
+    def test_notifications_get_no_reply(self):
+        self.assertIsNone(server.handle({"jsonrpc": "2.0", "method": "tools/call",
+                                         "params": {"name": "latest_incident"}}))
+        self.assertIsNone(server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+    def test_query_unknown_script_creates_nothing(self):
+        with self.assertRaises(server.ToolError) as cm:
+            server.query("typo", {"type": "state"}, timeout=0.1)
+        self.assertIn("unknown script typo", str(cm.exception))
+        self.assertFalse((server.root() / "typo").exists())
 
     def test_watch_scan_survives_cr_and_prunes_seen(self):
         put(self.inc / "20261202-100000-a.json", {"script": "demo", "trigger": "t", "summary": "a\r\nb"})

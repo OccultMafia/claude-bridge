@@ -152,6 +152,8 @@ def prune_responses(d):
 def query(script, body, timeout=None):
     s = default_script(script)
     base = root() / s
+    if not base.is_dir():
+        raise ToolError("unknown script %s: one of %s" % (s, ", ".join(scripts()) or "none yet"))
     rid = uuid.uuid4().hex[:12]
     req = base / "requests" / (rid + ".json")
     res = base / "responses" / (rid + ".json")
@@ -306,6 +308,8 @@ def _error(mid, code, message):
 def handle(msg):
     method = msg.get("method")
     mid = msg.get("id")
+    if "id" not in msg:
+        return None  # a notification never gets a reply
     if method == "initialize":
         asked = (msg.get("params") or {}).get("protocolVersion")
         version = asked if asked in SUPPORTED else PROTOCOL
@@ -345,9 +349,12 @@ def main():
         try:
             msg = json.loads(line)
         except ValueError:
-            continue
+            msg = None
+            reply = _error(None, -32700, "parse error")
         try:
-            if not isinstance(msg, dict):
+            if reply is not None:
+                pass
+            elif not isinstance(msg, dict):
                 reply = _error(None, -32600, "invalid request")
             else:
                 try:
