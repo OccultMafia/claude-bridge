@@ -8,7 +8,7 @@ description: Handle a Claude Bridge incident from a PureApi script - an INCIDENT
 Tokens matter. Use the claude-bridge MCP tools; never Read or cat incident folders, cache TSV
 files or whole logs.
 
-1. **Read it.** `latest_incident` (or `list_incidents` and the file from the INCIDENT line). Note
+1. **Read it.** `get_incident(file)` with the file from the INCIDENT line (or `latest_incident`). Note
    `trigger`, `summary`, `extra` (script context), `log`, `dialogue`, `player`, `inventory`,
    `scene`.
 2. **Find the script.** The folder under `~/.runelite/pureapi/scripts/` whose code has

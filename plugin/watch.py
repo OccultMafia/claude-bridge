@@ -9,17 +9,18 @@ import server  # noqa: E402
 
 
 def scan(seen, out):
-    for p in server.incident_files():
+    files = server.incident_files()
+    seen &= set(files)  # forget files that are gone
+    for p in files:
         if p in seen:
             continue
-        try:
-            d = server.load(p)
-        except (ValueError, OSError):
+        d = server.load_incident(p)
+        if d is None:
             continue
         seen.add(p)
         if d.get("resolved"):
             continue
-        summary = (d.get("summary") or "").replace("\n", " ")[:200]
+        summary = (d.get("summary") or "").replace("\r", " ").replace("\n", " ")[:200]
         out.write("INCIDENT %s %s %s %s\n" % (d.get("script"), p, d.get("trigger"), summary))
         out.flush()
 
@@ -29,7 +30,10 @@ def main(interval=2.0):
     print("watching " + str(server.root()), flush=True)
     seen = set()
     while True:
-        scan(seen, sys.stdout)
+        try:
+            scan(seen, sys.stdout)
+        except Exception:
+            pass
         time.sleep(interval)
 
 

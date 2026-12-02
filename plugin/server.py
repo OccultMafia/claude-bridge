@@ -14,6 +14,8 @@ from pathlib import Path
 
 VERSION = "0.1.0"
 PROTOCOL = "2025-06-18"
+SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
+RESPONSE_MAX_AGE = 30.0
 QUERY_TIMEOUT = 5.0
 KINDS = {"item": "items", "items": "items", "npc": "npcs", "npcs": "npcs",
          "object": "objects", "objects": "objects"}
@@ -41,11 +43,21 @@ def incident_files(script=None):
         d = root() / s / "incidents"
         if d.is_dir():
             files.extend(d.glob("*.json"))
-    return sorted(files, key=lambda p: (p.stat().st_mtime, p.name))
+    # names start with a sortable timestamp; mtime changes when an incident is resolved
+    return sorted(files, key=lambda p: (p.name, str(p)))
 
 
 def load(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
+
+
+def load_incident(p):
+    """The incident dict in file p, or None when it is unreadable or not an object."""
+    try:
+        d = load(p)
+    except (ValueError, OSError):
+        return None
+    return d if isinstance(d, dict) else None
 
 
 def write_atomic(p, obj):
@@ -72,8 +84,8 @@ def default_script(script):
 
 def latest_incident(script=None, include_resolved=False):
     for p in reversed(incident_files(script)):
-        d = load(p)
-        if include_resolved or not d.get("resolved"):
+        d = load_incident(p)
+        if d is not None and (include_resolved or not d.get("resolved")):
             d["file"] = str(p)
             return d
     return {"none": True}
@@ -82,7 +94,9 @@ def latest_incident(script=None, include_resolved=False):
 def list_incidents(script=None, limit=10):
     out = []
     for p in reversed(incident_files(script)):
-        d = load(p)
+        d = load_incident(p)
+        if d is None:
+            continue
         out.append({"file": str(p), "script": d.get("script"), "trigger": d.get("trigger"),
                     "summary": d.get("summary"), "time": d.get("time"), "resolved": d.get("resolved", False)})
         if len(out) >= int(limit):
@@ -91,18 +105,28 @@ def list_incidents(script=None, limit=10):
 
 
 def find_incident(file):
-    p = Path(file)
-    if p.is_file():
-        return p
+    """Only files incident_files() returns, by full path, name or stem."""
+    text = str(file)
     for q in incident_files():
-        if q.name == file or q.stem == file:
+        if str(q) == text or q.name == text or q.stem == text:
             return q
-    raise ToolError("no incident " + str(file))
+    raise ToolError("no incident " + text)
+
+
+def get_incident(file):
+    p = find_incident(file)
+    d = load_incident(p)
+    if d is None:
+        raise ToolError("incident is not readable: " + str(p))
+    d["file"] = str(p)
+    return d
 
 
 def resolve_incident(file, note=""):
     p = find_incident(file)
-    d = load(p)
+    d = load_incident(p)
+    if d is None:
+        raise ToolError("incident is not readable: " + str(p))
     d["resolved"] = True
     d["resolvedNote"] = note
     d["resolvedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -112,12 +136,26 @@ def resolve_incident(file, note=""):
 
 # ---------------------------------------------------------------- live queries
 
+def prune_responses(d):
+    """Deletes answers nobody collected (older than RESPONSE_MAX_AGE seconds)."""
+    if not d.is_dir():
+        return
+    cutoff = time.time() - RESPONSE_MAX_AGE
+    for f in d.glob("*.json"):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError:
+            pass
+
+
 def query(script, body, timeout=None):
     s = default_script(script)
     base = root() / s
     rid = uuid.uuid4().hex[:12]
     req = base / "requests" / (rid + ".json")
     res = base / "responses" / (rid + ".json")
+    prune_responses(base / "responses")
     write_atomic(req, body)
     wait = QUERY_TIMEOUT if timeout is None else timeout
     deadline = time.time() + wait
@@ -129,6 +167,8 @@ def query(script, body, timeout=None):
                 time.sleep(0.05)
                 continue
             res.unlink(missing_ok=True)
+            if not isinstance(data, dict):
+                raise ToolError("bad response from client")
             if not data.get("ok"):
                 raise ToolError(data.get("error", "request failed"))
             return data.get("data")
@@ -144,6 +184,8 @@ def query_scene(name=None, kind="all", radius=15, limit=20, script=None):
 def query_var(varbit=None, varp=None, script=None):
     if varbit is None and varp is None:
         raise ToolError("pass varbit or varp")
+    if varbit is not None and varp is not None:
+        raise ToolError("pass varbit or varp, not both")
     body = {"type": "var"}
     if varbit is not None:
         body["varbit"] = varbit
@@ -184,12 +226,15 @@ def rows(f):
 
 
 def cache_search(kind, pattern, limit=30):
+    """limit is clamped to 1..30; anything but an integer is an error."""
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise ToolError("limit must be an integer from 1 to 30")
     f = cache_file(kind)
     try:
         rx = re.compile(pattern, re.I)
     except re.error as e:
         raise ToolError("bad pattern: %s" % e)
-    cap = max(1, min(int(limit), 30))
+    cap = max(1, min(limit, 30))
     out = []
     for r in rows(f):
         if rx.search(r.get("name", "")) or rx.search(r.get("actions", "")):
@@ -221,6 +266,8 @@ SCRIPT = {"type": "string", "description": "script id, e.g. quest-speedrunning; 
 TOOLS = [
     {"name": "latest_incident", "description": "Newest unresolved incident (compact JSON: trigger, summary, extra, log, dialogue, player, inventory, equipment, scene).",
      "inputSchema": _schema({"script": SCRIPT, "include_resolved": B})},
+    {"name": "get_incident", "description": "One incident by file (full path, name or stem), same JSON as latest_incident.",
+     "inputSchema": _schema({"file": S}, ["file"])},
     {"name": "list_incidents", "description": "Incident summaries, newest first.",
      "inputSchema": _schema({"script": SCRIPT, "limit": I})},
     {"name": "resolve_incident", "description": "Mark an incident resolved with a one-line note (file path or name).",
@@ -242,7 +289,7 @@ TOOLS = [
 ]
 
 FUNCS = {
-    "latest_incident": latest_incident, "list_incidents": list_incidents, "resolve_incident": resolve_incident,
+    "latest_incident": latest_incident, "list_incidents": list_incidents, "get_incident": get_incident, "resolve_incident": resolve_incident,
     "query_scene": query_scene, "query_var": query_var, "game_state": game_state, "query_widget": query_widget,
     "dump_cache": dump_cache, "cache_search": cache_search, "cache_get": cache_get,
 }
@@ -260,7 +307,8 @@ def handle(msg):
     method = msg.get("method")
     mid = msg.get("id")
     if method == "initialize":
-        version = (msg.get("params") or {}).get("protocolVersion", PROTOCOL)
+        asked = (msg.get("params") or {}).get("protocolVersion")
+        version = asked if asked in SUPPORTED else PROTOCOL
         return _result(mid, {"protocolVersion": version, "capabilities": {"tools": {}},
                              "serverInfo": {"name": "claude-bridge", "version": VERSION}})
     if method == "tools/list":
@@ -272,10 +320,13 @@ def handle(msg):
             return _error(mid, -32602, "unknown tool %s" % params.get("name"))
         try:
             data = fn(**(params.get("arguments") or {}))
-            text = json.dumps(data, separators=(",", ":"))
+            text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             return _result(mid, {"content": [{"type": "text", "text": text}]})
-        except (ToolError, TypeError, ValueError, OSError) as e:
+        except ToolError as e:
             return _result(mid, {"content": [{"type": "text", "text": str(e)}], "isError": True})
+        except Exception as e:
+            text = "internal error: %s: %s" % (type(e).__name__, e)
+            return _result(mid, {"content": [{"type": "text", "text": text}], "isError": True})
     if method == "ping":
         return _result(mid, {})
     if mid is None:
@@ -284,20 +335,31 @@ def handle(msg):
 
 
 def main():
-    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
+        reply = None
         try:
             msg = json.loads(line)
         except ValueError:
             continue
-        reply = handle(msg)
-        if reply is not None:
-            sys.stdout.write(json.dumps(reply) + "\n")
-            sys.stdout.flush()
+        try:
+            if not isinstance(msg, dict):
+                reply = _error(None, -32600, "invalid request")
+            else:
+                try:
+                    reply = handle(msg)
+                except Exception as e:
+                    if msg.get("id") is not None:
+                        reply = _error(msg["id"], -32603, "internal error: %s: %s" % (type(e).__name__, e))
+            if reply is not None:
+                sys.stdout.write(json.dumps(reply) + "\n")
+                sys.stdout.flush()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
